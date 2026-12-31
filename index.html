@@ -19,8 +19,11 @@
     canvas {
       border: 3px solid #5c4028;
       image-rendering: pixelated;
+      image-rendering: crisp-edges;
       background: #87ceeb;
-      max-width: 100%;
+      width: 320px;
+      height: 256px;
+      max-width: 95vw;
     }
     .hud {
       display: flex;
@@ -61,7 +64,8 @@
     <div>⛏️ Wykopane: <span id="dug">0</span></div>
   </div>
 
-  <canvas id="game" width="576" height="480"></canvas>
+  <!-- Mała rozdzielczość wewnętrzna = dużo większe, wyraźne piksele -->
+  <canvas id="game" width="160" height="128"></canvas>
 
   <div class="controls">
     <div></div>
@@ -76,9 +80,9 @@
   </div>
 
   <script>
-    const TILE = 48;
-    const COLS = 12;
-    const ROWS = 10;
+    const TILE = 16;
+    const COLS = 10;
+    const ROWS = 8;
 
     const canvas = document.getElementById("game");
     const ctx = canvas.getContext("2d");
@@ -96,6 +100,7 @@
       imgs[k] = img;
     }
 
+    // 0 = powietrze/tunel, 1 = trawa, 2 = ziemia
     const grid = Array.from({ length: ROWS }, (_, r) =>
       Array.from({ length: COLS }, () => {
         if (r === 0) return 0;
@@ -105,7 +110,7 @@
     );
 
     let dir = { x: 1, y: 0 };
-    let targetLength = 3;
+    const FIXED_LENGTH = 3;
     let dugCount = 0;
     let snake = [
       { x: 4, y: 0 },
@@ -133,20 +138,14 @@
       const nx = snake[0].x + dx;
       const ny = snake[0].y + dy;
 
-      if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) {
-        updatePickaxe();
-        draw();
-        return;
-      }
-
-      if (isSolid(nx, ny)) {
+      if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS || isSolid(nx, ny)) {
         updatePickaxe();
         draw();
         return;
       }
 
       snake.unshift({ x: nx, y: ny });
-      while (snake.length > targetLength) {
+      while (snake.length > FIXED_LENGTH) {
         snake.pop();
       }
 
@@ -160,32 +159,65 @@
 
       grid[f.y][f.x] = 0;
       dugCount += 1;
-      targetLength += 1;
 
       snake.unshift({ x: f.x, y: f.y });
-      while (snake.length > targetLength) {
+      while (snake.length > FIXED_LENGTH) {
         snake.pop();
       }
 
-      document.getElementById("len").textContent = snake.length;
+      document.getElementById("len").textContent = FIXED_LENGTH;
       document.getElementById("dug").textContent = dugCount;
       updatePickaxe();
       draw();
     }
 
+    // Malutka korona ~7 px szerokości w pikselach canvasu
+    function drawTinyCrown(px, py) {
+      const pattern = [
+        "1.1.1",
+        "11111",
+        ".111.",
+      ];
+      ctx.fillStyle = "#ffd54f";
+      for (let r = 0; r < pattern.length; r++) {
+        for (let c = 0; c < pattern[r].length; c++) {
+          if (pattern[r][c] === "1") {
+            ctx.fillRect(px + c, py + r, 1, 1);
+          }
+        }
+      }
+      // Mały „klejnot” na środku (1 px)
+      ctx.fillStyle = "#ff4081";
+      ctx.fillRect(px + 2, py + 1, 1, 1);
+    }
+
     function draw() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+      // Niebo na górze
       ctx.fillStyle = "#7ec8e3";
       ctx.fillRect(0, 0, canvas.width, TILE);
 
       for (let r = 0; r < ROWS; r++) {
         for (let c = 0; c < COLS; c++) {
           const t = grid[r][c];
-          if (t === 1 && imgs.grass.complete) {
-            ctx.drawImage(imgs.grass, c * TILE, r * TILE, TILE, TILE);
-          } else if (t === 2 && imgs.dirt.complete) {
-            ctx.drawImage(imgs.dirt, c * TILE, r * TILE, TILE, TILE);
+          const x = c * TILE;
+          const y = r * TILE;
+
+          if (t === 1) {
+            if (imgs.grass.complete && imgs.grass.naturalWidth > 0) {
+              ctx.drawImage(imgs.grass, x, y, TILE, TILE);
+            } else {
+              ctx.fillStyle = "#4caf50";
+              ctx.fillRect(x, y, TILE, TILE);
+            }
+          } else if (t === 2) {
+            if (imgs.dirt.complete && imgs.dirt.naturalWidth > 0) {
+              ctx.drawImage(imgs.dirt, x, y, TILE, TILE);
+            } else {
+              ctx.fillStyle = "#795548";
+              ctx.fillRect(x, y, TILE, TILE);
+            }
           }
         }
       }
@@ -193,20 +225,25 @@
       const f = frontTile();
       if (isSolid(f.x, f.y)) {
         ctx.strokeStyle = "#ffd54f";
-        ctx.lineWidth = 3;
-        ctx.strokeRect(f.x * TILE + 2, f.y * TILE + 2, TILE - 4, TILE - 4);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(f.x * TILE + 0.5, f.y * TILE + 0.5, TILE - 1, TILE - 1);
       }
 
       snake.forEach((seg, idx) => {
-        if (imgs.worm.complete) {
-          ctx.drawImage(imgs.worm, seg.x * TILE, seg.y * TILE, TILE, TILE);
+        const x = seg.x * TILE;
+        const y = seg.y * TILE;
+
+        if (imgs.worm.complete && imgs.worm.naturalWidth > 0) {
+          ctx.drawImage(imgs.worm, x, y, TILE, TILE);
         } else {
-          ctx.fillStyle = "#f06292";
-          ctx.fillRect(seg.x * TILE, seg.y * TILE, TILE, TILE);
+          ctx.fillStyle = idx === 0 ? "#ec407a" : "#f48fb1";
+          ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
         }
 
-        if (idx === 0 && imgs.crown.complete) {
-          ctx.drawImage(imgs.crown, seg.x * TILE + 6, seg.y * TILE - 18, TILE - 12, 24);
+        if (idx === 0) {
+          const crownX = x + Math.floor((TILE - 5) / 2);
+          const crownY = Math.max(0, y - 4);
+          drawTinyCrown(crownX, crownY);
         }
       });
     }
