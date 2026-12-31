@@ -86,17 +86,16 @@
 
     const imgs = {};
     for (const [k, src] of Object.entries({
-      grass: "Grass.png",
-      dirt: "Dirt.png",
-      worm: "Worm.png",
-      crown: "Crown.png",
+      grass: "static/Grass.png",
+      dirt: "static/Dirt.png",
+      worm: "static/Worm.png",
+      crown: "static/Crown.png",
     })) {
       const img = new Image();
       img.src = src;
       imgs[k] = img;
     }
 
-    // 0 = powietrze/tunel, 1 = trawa (górna warstwa), 2 = ziemia
     const grid = Array.from({ length: ROWS }, (_, r) =>
       Array.from({ length: COLS }, () => {
         if (r === 0) return 0;
@@ -225,7 +224,14 @@
         updatePickaxe();
         draw();
       };
+      img.onerror = () => {
+        updatePickaxe();
+        draw();
+      };
     });
+
+    updatePickaxe();
+    draw();
   </script>
 </body>
 </html>
