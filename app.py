@@ -1,22 +1,21 @@
-from flask import Flask, jsonify, send_file
+from pathlib import Path
+from flask import Flask, send_from_directory
 
-app = Flask(__name__)
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
 
-colony_state = {
-    "game": "WORMWORLD",
-    "ruler": "Król Dżdżownic",
-    "worms": 3,
-    "classes": {"workers": 2, "guards": 1, "scouts": 0},
-    "depth": 1,
-    "threat_level": "low",
-}
+app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
 
 
 @app.route("/")
-def home():
-    return send_file("index.html")
+def index():
+    return send_from_directory(BASE_DIR, "index.html")
 
 
-@app.route("/state")
-def get_state():
-    return jsonify(colony_state)
+@app.route("/static/<path:filename>")
+def static_files(filename: str):
+    return send_from_directory(STATIC_DIR, filename)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
