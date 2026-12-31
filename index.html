@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pre-Classic-v.0.1</title>
+  <title>Classic-v.0.2</title>
   <style>
     body {
       margin: 0;
@@ -27,8 +27,15 @@
     }
     .hud {
       display: flex;
-      gap: 16px;
+      gap: 14px;
       font-weight: bold;
+      flex-wrap: wrap;
+      justify-content: center;
+      font-size: 14px;
+    }
+    .actions, .class-picker {
+      display: flex;
+      gap: 8px;
       flex-wrap: wrap;
       justify-content: center;
     }
@@ -40,9 +47,10 @@
       justify-items: center;
     }
     button {
-      width: 64px;
-      height: 56px;
-      font-size: 22px;
+      min-width: 64px;
+      height: 52px;
+      padding: 0 12px;
+      font-size: 16px;
       border-radius: 10px;
       border: 2px solid #a67c52;
       background: #3a2b20;
@@ -50,29 +58,66 @@
       cursor: pointer;
     }
     button:active { transform: scale(0.95); }
-    #pickaxeBtn {
-      background: #6b4423;
-      border-color: #ffd54f;
+    #pickaxeBtn { background: #6b4423; border-color: #ffd54f; }
+    #eggBtn { background: #5a4b2c; border-color: #fff176; }
+    .class-btn.active { outline: 3px solid #ffd54f; }
+    #hatchBanner {
+      background: #2e241d;
+      border: 2px solid #ffd54f;
+      padding: 8px 12px;
+      border-radius: 10px;
+      display: none;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .msg {
+      color: #ffd54f;
+      font-size: 13px;
+      min-height: 18px;
     }
   </style>
 </head>
 <body>
   <div class="hud">
-    <div>Pre-Classic-v.0.1</div>
+    <div>Classic-v.0.2</div>
     <div>👑 Długość: <span id="len">3</span></div>
     <div>⛏️ Wykopane: <span id="dug">0</span></div>
+    <div>🥚 Jaja: <span id="eggsCount">0</span></div>
+    <div>🐛 Sojusznicy: <span id="minionsCount">0</span></div>
     <div>📍 <span id="pos">0, 0</span></div>
   </div>
 
-  <!-- Odrobineczkę większe piksele (200x134), kamera podąża za królową -->
+  <div id="hatchBanner">
+    <span>🐣 Wykluło się dzieciątko! Wybierz klasę:</span>
+    <button onclick="assignHatchClass('knight')">⚔️ Rycerz</button>
+    <button onclick="assignHatchClass('archer')">🏹 Łucznik</button>
+    <button onclick="assignHatchClass('guardian')">🛡️ Opiekun</button>
+    <button onclick="assignHatchClass('miner')">⛏️ Górnik</button>
+  </div>
+
   <canvas id="game" width="200" height="134"></canvas>
+  <div class="msg" id="msg"></div>
+
+  <div class="actions">
+    <button id="eggBtn" onclick="layEgg()">🥚 Złóż jajo</button>
+    <button id="pickaxeBtn" onclick="dig()">⛏️ Kop</button>
+  </div>
+
+  <div class="class-picker">
+    <button class="class-btn active" data-cls="knight" onclick="selectClass('knight')">⚔️ Rycerz (szary)</button>
+    <button class="class-btn" data-cls="archer" onclick="selectClass('archer')">🏹 Łucznik (zielony)</button>
+    <button class="class-btn" data-cls="guardian" onclick="selectClass('guardian')">🛡️ Opiekun (biały)</button>
+    <button class="class-btn" data-cls="miner" onclick="selectClass('miner')">⛏️ Górnik (różowy)</button>
+  </div>
 
   <div class="controls">
     <div></div>
     <button onclick="move(0, -1)">⬆️</button>
     <div></div>
     <button onclick="move(-1, 0)">⬅️</button>
-    <button id="pickaxeBtn" onclick="dig()">⛏️</button>
+    <div></div>
     <button onclick="move(1, 0)">➡️</button>
     <div></div>
     <button onclick="move(0, 1)">⬇️</button>
@@ -84,6 +129,14 @@
     const VIEW_H = 134;
     const FIXED_LENGTH = 3;
     const GRASS_Y = 0;
+    const HATCH_MS = 60000; // 1 minuta
+
+    const CLASS_INFO = {
+      knight:   { name: "Rycerz",   color: [158, 158, 158] }, // szary - blisko
+      archer:   { name: "Łucznik",  color: [76, 175, 80] },    // zielony - daleko
+      guardian: { name: "Opiekun",  color: [245, 245, 245] },  // biały - chroni dzieciątka
+      miner:    { name: "Górnik",   color: [244, 143, 177] },  // różowy - kopie tunele
+    };
 
     const canvas = document.getElementById("game");
     const ctx = canvas.getContext("2d");
@@ -92,6 +145,7 @@
     const dugSet = new Set();
     let dugCount = 0;
     let dir = { x: 1, y: 0 };
+    let selectedClass = "knight";
 
     let worm = [
       { x: 0, y: GRASS_Y },
@@ -103,13 +157,28 @@
       dugSet.add(`${x},${GRASS_Y}`);
     }
 
-    function key(x, y) {
-      return `${x},${y}`;
-    }
+    // { id, x, y, laidAt, hatched, pendingChoice }
+    const eggs = [];
+    // { x, y, cls, isBaby, cooldown }
+    const minions = [];
+    let nextEggId = 1;
+
+    function key(x, y) { return `${x},${y}`; }
 
     function isSolid(x, y) {
       if (y < GRASS_Y) return false;
       return !dugSet.has(key(x, y));
+    }
+
+    function setMsg(text) {
+      document.getElementById("msg").textContent = text;
+    }
+
+    function selectClass(cls) {
+      selectedClass = cls;
+      document.querySelectorAll(".class-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.cls === cls);
+      });
     }
 
     function dirtColor(x, y) {
@@ -123,22 +192,25 @@
 
     function grassColor(x) {
       const h = Math.imul(x, 2246822519) ^ 0x9e3779b9;
-      const v = (h >>> 24) & 1;
-      return v === 0 ? [76, 175, 80] : [67, 160, 71];
+      return ((h >>> 24) & 1) === 0 ? [76, 175, 80] : [67, 160, 71];
     }
 
     function stepTo(nx, ny) {
+      if (ny < GRASS_Y) {
+        setMsg("Nie możesz chodzić po powietrzu! Zejdź na trawę lub w tunele.");
+        return;
+      }
       if (isSolid(nx, ny)) {
         dugSet.add(key(nx, ny));
         dugCount += 1;
       }
       worm.unshift({ x: nx, y: ny });
-      while (worm.length > FIXED_LENGTH) {
-        worm.pop();
-      }
+      while (worm.length > FIXED_LENGTH) worm.pop();
+
       document.getElementById("len").textContent = FIXED_LENGTH;
       document.getElementById("dug").textContent = dugCount;
       document.getElementById("pos").textContent = `${nx}, ${ny}`;
+      setMsg("");
       draw();
     }
 
@@ -147,7 +219,14 @@
       const head = worm[0];
       const nx = head.x + dx;
       const ny = head.y + dy;
+
+      if (ny < GRASS_Y) {
+        setMsg("Nie możesz chodzić po powietrzu!");
+        draw();
+        return;
+      }
       if (isSolid(nx, ny)) {
+        setMsg("Przed Tobą jest ziemia — użyj ⛏️ Kop!");
         draw();
         return;
       }
@@ -158,8 +237,114 @@
       const head = worm[0];
       const tx = head.x + dir.x;
       const ty = head.y + dir.y;
+      if (ty < GRASS_Y) {
+        setMsg("W powietrzu nie ma czego kopać.");
+        return;
+      }
       stepTo(tx, ty);
     }
+
+    function layEgg() {
+      const head = worm[0];
+      if (head.y < GRASS_Y) {
+        setMsg("Złóż jajo na trawie lub w tunelu, nie w powietrzu!");
+        return;
+      }
+      eggs.push({
+        id: nextEggId++,
+        x: head.x,
+        y: head.y,
+        laidAt: Date.now(),
+        hatched: false,
+        pendingChoice: false,
+      });
+      updateHudCounts();
+      setMsg("🥚 Złożono jajo! Wykluje się za 60 sekund.");
+      draw();
+    }
+
+    function assignHatchClass(cls) {
+      const egg = eggs.find((e) => e.pendingChoice);
+      if (!egg) return;
+      minions.push({
+        x: egg.x,
+        y: egg.y,
+        cls,
+        isBaby: true,
+        cooldown: 0,
+      });
+      const idx = eggs.indexOf(egg);
+      eggs.splice(idx, 1);
+      updateHatchBanner();
+      updateHudCounts();
+      setMsg(`🐣 Nowy ${CLASS_INFO[cls].name} dołączył do kolonii!`);
+      draw();
+    }
+
+    function updateHatchBanner() {
+      const hasPending = eggs.some((e) => e.pendingChoice);
+      document.getElementById("hatchBanner").style.display = hasPending ? "flex" : "none";
+    }
+
+    function updateHudCounts() {
+      document.getElementById("eggsCount").textContent = eggs.length;
+      document.getElementById("minionsCount").textContent = minions.length;
+    }
+
+    // Proste zachowanie klas (co sekundę)
+    setInterval(() => {
+      const now = Date.now();
+      let changed = false;
+
+      for (const egg of eggs) {
+        if (!egg.pendingChoice && now - egg.laidAt >= HATCH_MS) {
+          egg.pendingChoice = true;
+          changed = true;
+        }
+      }
+      if (changed) {
+        updateHatchBanner();
+        setMsg("🐣 Jajo gotowe! Wybierz klasę u góry.");
+      }
+
+      const babies = minions.filter((m) => m.isBaby);
+      for (const m of minions) {
+        if (m.cls === "miner") {
+          // Górnik kopie tunele w ziemi obok siebie
+          const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+          const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)];
+          const nx = m.x + dx;
+          const ny = Math.max(GRASS_Y, m.y + dy);
+          if (isSolid(nx, ny)) {
+            dugSet.add(key(nx, ny));
+            dugCount += 1;
+            document.getElementById("dug").textContent = dugCount;
+          }
+          m.x = nx;
+          m.y = ny;
+        } else if (m.cls === "guardian" && babies.length > 0) {
+          // Opiekun trzyma się blisko dzieciątek
+          const target = babies[0];
+          const dx = Math.sign(target.x - m.x);
+          const dy = Math.sign(target.y - m.y);
+          const nx = Math.max(GRASS_Y, m.y + dy) === m.y + dy && !isSolid(m.x + dx, m.y + dy) ? m.x + dx : m.x;
+          const ny = Math.max(GRASS_Y, m.y + dy);
+          if (!isSolid(nx, ny)) { m.x = nx; m.y = ny; }
+        } else {
+          // Rycerz / Łucznik patroluje w tunelach lub na trawie
+          const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+          const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)];
+          const nx = m.x + dx;
+          const ny = m.y + dy;
+          if (ny >= GRASS_Y && !isSolid(nx, ny)) {
+            m.x = nx;
+            m.y = ny;
+          }
+        }
+      }
+
+      draw();
+    }, 1000);
 
     function draw() {
       const head = worm[0];
@@ -176,37 +361,45 @@
           const idx = (sy * VIEW_W + sx) * 4;
 
           if (wy < GRASS_Y) {
-            // Niebo nad trawą
-            data[idx] = 126;
-            data[idx + 1] = 200;
-            data[idx + 2] = 227;
-            data[idx + 3] = 255;
+            data[idx] = 126; data[idx + 1] = 200; data[idx + 2] = 227; data[idx + 3] = 255;
           } else if (!isSolid(wx, wy)) {
-            // Wykopany tunel
-            data[idx] = 34;
-            data[idx + 1] = 26;
-            data[idx + 2] = 22;
-            data[idx + 3] = 255;
+            data[idx] = 34; data[idx + 1] = 26; data[idx + 2] = 22; data[idx + 3] = 255;
           } else if (wy === GRASS_Y) {
-            // Trawa na samej górze świata
             const [r, g, b] = grassColor(wx);
-            data[idx] = r;
-            data[idx + 1] = g;
-            data[idx + 2] = b;
-            data[idx + 3] = 255;
+            data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
           } else {
-            // Ziemia wszędzie poniżej
             const [r, g, b] = dirtColor(wx, wy);
-            data[idx] = r;
-            data[idx + 1] = g;
-            data[idx + 2] = b;
-            data[idx + 3] = 255;
+            data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
           }
         }
       }
       ctx.putImageData(imgData, 0, 0);
 
-      // Dżdżownica (stała długość)
+      // Jaja
+      const now = Date.now();
+      for (const egg of eggs) {
+        const sx = egg.x - camX;
+        const sy = egg.y - camY;
+        const leftSec = Math.max(0, Math.ceil((HATCH_MS - (now - egg.laidAt)) / 1000));
+        ctx.fillStyle = egg.pendingChoice ? "#ffeb3b" : "#fffde7";
+        ctx.fillRect(sx, sy, 1, 1);
+        if (leftSec > 0 && sy > 6) {
+          ctx.fillStyle = "#fff";
+          ctx.font = "6px monospace";
+          ctx.fillText(`${leftSec}s`, sx + 2, sy + 2);
+        }
+      }
+
+      // Sojusznicy (klasy)
+      for (const m of minions) {
+        const sx = m.x - camX;
+        const sy = m.y - camY;
+        const [r, g, b] = CLASS_INFO[m.cls].color;
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+
+      // Królowa (stała długość)
       for (let i = worm.length - 1; i >= 0; i--) {
         const sx = worm[i].x - camX;
         const sy = worm[i].y - camY;
@@ -214,13 +407,11 @@
         ctx.fillRect(sx, sy, 1, 1);
       }
 
-      // Mikro-korona królowej (kilka pikseli nad głową)
+      // Mikro-korona
       const hx = head.x - camX;
       const hy = head.y - camY;
       ctx.fillStyle = "#ffd54f";
-      ctx.fillRect(hx - 1, hy - 2, 1, 1);
-      ctx.fillRect(hx, hy - 2, 1, 1);
-      ctx.fillRect(hx + 1, hy - 2, 1, 1);
+      ctx.fillRect(hx - 1, hy - 2, 3, 1);
       ctx.fillRect(hx, hy - 3, 1, 1);
     }
 
@@ -230,6 +421,7 @@
       if (e.key === "ArrowLeft" || e.key === "a") move(-1, 0);
       if (e.key === "ArrowRight" || e.key === "d") move(1, 0);
       if (e.key === " " || e.key === "Enter") dig();
+      if (e.key === "e") layEgg();
     });
 
     draw();
