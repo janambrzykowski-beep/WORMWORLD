@@ -1,21 +1,223 @@
-from pathlib import Path
-from flask import Flask, send_from_directory
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WORMWORLD — Mega Ziemia</title>
+  <style>
+    body {
+      margin: 0;
+      background: #14110f;
+      color: #fff;
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 12px;
+    }
+    canvas {
+      border: 3px solid #6d4c3d;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      background: #5d4037;
+      width: 480px;
+      height: 320px;
+      max-width: 95vw;
+    }
+    .hud {
+      display: flex;
+      gap: 16px;
+      font-weight: bold;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(3, 64px);
+      gap: 8px;
+      align-items: center;
+      justify-items: center;
+    }
+    button {
+      width: 64px;
+      height: 56px;
+      font-size: 22px;
+      border-radius: 10px;
+      border: 2px solid #a67c52;
+      background: #3a2b20;
+      color: #fff;
+      cursor: pointer;
+    }
+    button:active { transform: scale(0.95); }
+    #pickaxeBtn {
+      background: #6b4423;
+      border-color: #ffd54f;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>👑 Długość: <span id="len">3</span></div>
+    <div>⛏️ Wykopane: <span id="dug">0</span></div>
+    <div>📍 <span id="pos">0, 0</span></div>
+  </div>
 
-BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
+  <!-- Dużo mikro-pikseli na ekranie (240x160), kamera podąża za królową -->
+  <canvas id="game" width="240" height="160"></canvas>
 
-app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
+  <div class="controls">
+    <div></div>
+    <button onclick="move(0, -1)">⬆️</button>
+    <div></div>
+    <button onclick="move(-1, 0)">⬅️</button>
+    <button id="pickaxeBtn" onclick="dig()">⛏️</button>
+    <button onclick="move(1, 0)">➡️</button>
+    <div></div>
+    <button onclick="move(0, 1)">⬇️</button>
+    <div></div>
+  </div>
 
+  <script>
+    const VIEW_W = 240;
+    const VIEW_H = 160;
+    const FIXED_LENGTH = 3;
 
-@app.route("/")
-def index():
-    return send_from_directory(BASE_DIR, "index.html")
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
 
+    // Wykopane piksele zapisujemy tylko tam, gdzie kopniesz ("x,y")
+    const dugSet = new Set();
+    let dugCount = 0;
+    let dir = { x: 1, y: 0 };
 
-@app.route("/static/<path:filename>")
-def static_files(filename: str):
-    return send_from_directory(STATIC_DIR, filename)
+    // Ślad królowej (stała długość, nie wydłuża się)
+    let worm = [
+      { x: 0, y: 0 },
+      { x: -1, y: 0 },
+      { x: -2, y: 0 },
+    ];
 
+    // Startowy malutki tunel, żeby królowa miała oddech
+    for (let x = -4; x <= 2; x++) {
+      dugSet.add(`${x},0`);
+    }
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
+    function key(x, y) {
+      return `${x},${y}`;
+    }
+
+    function isDirt(x, y) {
+      return !dugSet.has(key(x, y));
+    }
+
+    // Delikatne odcienie ziemi (wszędzie Ziemia, tylko różne ziarna)
+    function dirtColor(x, y) {
+      const h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263);
+      const v = (h >>> 24) & 3;
+      if (v === 0) return "#6d4c41";
+      if (v === 1) return "#795548";
+      if (v === 2) return "#5d4037";
+      return "#8d6e63";
+    }
+
+    function stepTo(nx, ny) {
+      if (isDirt(nx, ny)) {
+        dugSet.add(key(nx, ny));
+        dugCount += 1;
+      }
+      worm.unshift({ x: nx, y: ny });
+      while (worm.length > FIXED_LENGTH) {
+        worm.pop();
+      }
+      document.getElementById("len").textContent = FIXED_LENGTH;
+      document.getElementById("dug").textContent = dugCount;
+      document.getElementById("pos").textContent = `${nx}, ${ny}`;
+      draw();
+    }
+
+    function move(dx, dy) {
+      dir = { x: dx, y: dy };
+      const head = worm[0];
+      const nx = head.x + dx;
+      const ny = head.y + dy;
+      if (isDirt(nx, ny)) {
+        // W ziemi trzeba najpierw kopać kilofem (albo od razu nacisnąć dig)
+        draw();
+        return;
+      }
+      stepTo(nx, ny);
+    }
+
+    function dig() {
+      const head = worm[0];
+      const tx = head.x + dir.x;
+      const ty = head.y + dir.y;
+      stepTo(tx, ty);
+    }
+
+    function draw() {
+      const head = worm[0];
+      const camX = head.x - Math.floor(VIEW_W / 2);
+      const camY = head.y - Math.floor(VIEW_H / 2);
+
+      const imgData = ctx.createImageData(VIEW_W, VIEW_H);
+      const data = imgData.data;
+
+      for (let sy = 0; sy < VIEW_H; sy++) {
+        for (let sx = 0; sx < VIEW_W; sx++) {
+          const wx = camX + sx;
+          const wy = camY + sy;
+          const idx = (sy * VIEW_W + sx) * 4;
+
+          if (!isDirt(wx, wy)) {
+            // Wykopany tunel
+            data[idx] = 34;
+            data[idx + 1] = 26;
+            data[idx + 2] = 22;
+            data[idx + 3] = 255;
+          } else {
+            const hex = dirtColor(wx, wy);
+            const r = parseInt(hex.slice(1, 3), 16);
+            const g = parseInt(hex.slice(3, 5), 16);
+            const b = parseInt(hex.slice(5, 7), 16);
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      // Ciało dżdżownicy (stała długość)
+      for (let i = worm.length - 1; i >= 0; i--) {
+        const sx = worm[i].x - camX;
+        const sy = worm[i].y - camY;
+        ctx.fillStyle = i === 0 ? "#ff5c8a" : "#f48fb1";
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+
+      // Mikro-korona królowej (kilka pikseli nad głową)
+      const hx = head.x - camX;
+      const hy = head.y - camY;
+      ctx.fillStyle = "#ffd54f";
+      ctx.fillRect(hx - 1, hy - 2, 1, 1);
+      ctx.fillRect(hx, hy - 2, 1, 1);
+      ctx.fillRect(hx + 1, hy - 2, 1, 1);
+      ctx.fillRect(hx, hy - 3, 1, 1);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp" || e.key === "w") move(0, -1);
+      if (e.key === "ArrowDown" || e.key === "s") move(0, 1);
+      if (e.key === "ArrowLeft" || e.key === "a") move(-1, 0);
+      if (e.key === "ArrowRight" || e.key === "d") move(1, 0);
+      if (e.key === " " || e.key === "Enter") dig();
+    });
+
+    draw();
+  </script>
+</body>
+</html>
